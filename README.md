@@ -1,5 +1,18 @@
 # Meshtastic for Heltec LoRa32 V2.1
 
+> [!WARNING]
+> **Unofficial and unsupported.** The Meshtastic project does not support this firmware
+> or actively support this board. Please don't ask them for help with these builds.
+>
+> **Do not use a battery with this board.** Power it from USB only. A Meshtastic member
+> cited ["a ton of battery issues"](https://github.com/meshtastic/firmware/discussions/2864)
+> and erratic crashes as reasons support was dropped. The charger runs whenever the board
+> has 5V, and firmware cannot turn it off.
+>
+> **Use at your own risk.** This firmware comes with no warranty. By installing it, you
+> accept responsibility for using it safely, responsibly and within your local radio
+> regulations, and for any damage, injury or loss that results.
+
 Unofficial automated builds of [meshtastic/firmware](https://github.com/meshtastic/firmware)
 for the Heltec WiFi LoRa 32 V2.1, which upstream no longer actively supports.
 
