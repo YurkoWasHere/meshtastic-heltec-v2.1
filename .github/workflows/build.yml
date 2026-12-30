@@ -1,0 +1,129 @@
+name: Build firmware
+
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  push:
+    branches: [main]
+    paths: ["patches/**", "scripts/**", ".github/workflows/build.yml"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Upstream branch, tag or full commit SHA
+        default: develop
+      force:
+        description: Rebuild even if this release exists (does not replace it)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build
+
+env:
+  UPSTREAM: meshtastic/firmware
+  PIO_ENV: heltec-v2_1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      sha: ${{ steps.meta.outputs.sha }}
+      exists: ${{ steps.meta.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: overlay
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ inputs.ref || 'develop' }}
+          submodules: recursive
+          path: firmware
+          persist-credentials: false
+
+      - name: Work out release tag
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git -C firmware rev-parse HEAD)
+          version=$(cd firmware && python3 bin/buildinfo.py long)
+          patches=$(cat overlay/patches/*.patch 2>/dev/null | sha256sum | cut -c1-7)
+          tag="v$version-p$patches"
+          # A listing failure must stop the run, not look like "no release".
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$tag" <<<"$tags"; then exists=true; else exists=false; fi
+          echo "$tag exists=$exists"
+          { echo "sha=$sha"; echo "tag=$tag"; echo "exists=$exists"; } >> "$GITHUB_OUTPUT"
+
+      - name: Apply patches
+        run: overlay/scripts/apply-patches.sh firmware
+
+      - uses: actions/setup-python@v6
+        if: steps.meta.outputs.exists == 'false' || inputs.force
+        with:
+          python-version: "3.12"
+
+      - name: Build
+        if: steps.meta.outputs.exists == 'false' || inputs.force
+        working-directory: firmware
+        run: |
+          pip install platformio==6.2.0
+          mkdir -p release
+          bash bin/build-esp32.sh "$PIO_ENV"
+
+      - name: Package
+        if: steps.meta.outputs.exists == 'false' || inputs.force
+        run: |
+          overlay/scripts/add-ota.sh firmware/release
+          mkdir dist
+          cd firmware/release
+          gzip -9 firmware-*.elf
+          cp firmware-*.bin firmware-*.mt.json firmware-*.elf.gz littlefs-*.bin mt-*.bin \
+            device-*.sh device-*.bat "$GITHUB_WORKSPACE/dist/"
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum -- * > SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        if: steps.meta.outputs.exists == 'false' || inputs.force
+        with:
+          name: firmware
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  # Separate job so upstream's build code never runs with write access.
+  release:
+    needs: build
+    if: needs.build.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: firmware
+          path: dist
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          {
+            echo "Unofficial Heltec LoRa32 V2.1 build of [$UPSTREAM@${SHA:0:9}](https://github.com/$UPSTREAM/commit/$SHA)."
+            echo
+            echo "Built automatically and not tested on hardware."
+            echo
+            echo "Patches in this repo at build time:"
+            for p in patches/*.patch; do [ -e "$p" ] && echo "- $(head -1 "$p")"; done
+          } > notes.md
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md

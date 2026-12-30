@@ -1,0 +1,19 @@
+heltec-v2.1: don't use the battery pin as GPS enable
+
+GPIO37 is the battery ADC input, and is input-only on the ESP32, so it can
+never drive a GPS enable line. Defining it as PIN_GPS_EN makes the GPS code
+reconfigure the pin battery sensing depends on.
+
+diff --git a/variants/esp32/heltec_v2.1/variant.h b/variants/esp32/heltec_v2.1/variant.h
+index a08370dc7ae6..da7bc05393b8 100644
+--- a/variants/esp32/heltec_v2.1/variant.h
++++ b/variants/esp32/heltec_v2.1/variant.h
+@@ -8,8 +8,6 @@
+ #define GPS_RX_PIN 36
+ #define GPS_TX_PIN 33
+ 
+-#define PIN_GPS_EN 37 // GPS power enable pin
+-
+ #ifndef USE_JTAG  // gpio15 is TDO for JTAG, so no I2C on this board while doing jtag
+ #define I2C_SDA 4 // I2C pins for this board
+ #define I2C_SCL 15
